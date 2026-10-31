@@ -6,7 +6,8 @@ import { db } from "./firebase";
 import { validSifra, type Item } from "./Items";
 
 const N = (v: unknown) => String(v ?? "").trim();
-const COLS: Record<keyof Item, string[]> = {
+type K = Exclude<keyof Item, "active">;
+const COLS: Record<K, string[]> = {
   sifra: ["ŠIFRA", "SIFRA"], kategorija: ["KATEGORIJA"], naziv: ["NAZIV ARTIKLA", "NAZIV"],
   jm: ["J. MERE", "J.MERE", "JM", "JEDINICA MERE"], napomena: ["NAPOMENA"]
 };
@@ -22,8 +23,8 @@ export default function ImportItems({ companyId, existing, onDone }: { companyId
       let data;
       try { data = await readXlsxFile(file, { sheet: "ŠIFRARNIK" }); } catch { data = await readXlsxFile(file); }
       const head = (data[0] ?? []).map(h => N(h).toUpperCase());
-      const idx = {} as Record<keyof Item, number>; const missing: string[] = [];
-      (Object.keys(COLS) as (keyof Item)[]).forEach(k => {
+      const idx = {} as Record<K, number>; const missing: string[] = [];
+      (Object.keys(COLS) as (K)[]).forEach(k => {
         idx[k] = head.findIndex(h => COLS[k].includes(h));
         if (idx[k] < 0 && k !== "napomena") missing.push(COLS[k][0]);
       });

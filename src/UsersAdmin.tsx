@@ -6,7 +6,7 @@ import { collection, doc, getDocs, query, setDoc, updateDoc, where } from "fireb
 import { auth, db, firebaseConfig } from "./firebase";
 
 type U = { id: string; email: string; ime?: string; prezime?: string; role: string; active: boolean };
-const ROLES = ["admin", "rukovodilac", "magacioner"];
+const ROLES = ["admin", "rukovodilac", "magacioner", "administrativac"];
 
 export default function UsersAdmin({ companyId }: { companyId: string }) {
   const { t } = useTranslation();

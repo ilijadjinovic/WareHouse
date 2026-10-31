@@ -4,9 +4,17 @@ import type { TFunction } from "i18next";
 import { db } from "./firebase";
 import type { Item } from "./Items";
 
-export type Loc = { id: string; name: string; type: "warehouse" | "sub" | "pos"; parentId: string | null };
+export type Loc = { id: string; name: string; type: "warehouse" | "sub" | "pos"; parentId: string | null; active?: boolean };
 export type Mov = { sifra: string; locId: string; delta: number; datum: string; type: string; extra?: Record<string, unknown> };
 export type Me = { uid: string; name: string };
+
+/** Uloge: ko sme šta (rules ih proveravaju na serveru, ovo je samo za interfejs). */
+export const isAdmin = (r: string) => r === "admin";
+export const canApprove = (r: string) => r === "admin" || r === "rukovodilac";       // odobrava izlaz, storno, popis
+export const canBook = (r: string) => r === "admin" || r === "magacioner";            // knjiži ulaz/prenos, šalje izlaz na odobrenje
+export const canDraft = (r: string) => canBook(r) || r === "administrativac";         // priprema nacrte
+export const canCount = (r: string) => canDraft(r) || r === "rukovodilac";            // otvara popis
+export const isActive = (x: { active?: boolean } | undefined) => !!x && x.active !== false;
 
 export class Fail extends Error {
   key: string; p: Record<string, unknown>;
@@ -59,9 +67,12 @@ export function descendants(locs: Loc[], id: string) {
   return out;
 }
 
-/** Proverava da stanje ni na jedan dan (od prvog kretanja) ne padne ispod nule kad se doda novo kretanje. */
+/** Proverava da stanje ni na jedan dan (od prvog kretanja) ne padne ispod nule kad se doda novo kretanje.
+ *  Kretanje sa današnjim datumom ne može da pokvari prošlost (budući datum je zabranjen), pa za njega nema čitanja istorije;
+ *  tada transakcija u post() proverava samo krajnje stanje. */
 export async function checkHistory(cid: string, movs: Mov[]): Promise<{ sifra: string; datum: string } | null> {
-  const outs = movs.filter(m => m.delta < 0);
+  const td = today();
+  const outs = movs.filter(m => m.delta < 0 && m.datum < td);
   const sifre = [...new Set(outs.map(m => m.sifra))];
   const { query, where } = await import("firebase/firestore");
   for (const s of sifre) {
@@ -96,7 +107,10 @@ export async function post(cid: string, movs: Mov[], me: Me, docRef?: DocumentRe
       if (q < 0) throw new Fail("errStock", { s: a.sifra });
       return { k, a, q };
     });
-    next.forEach(n => tx.set(doc(db, "companies", cid, "stock", n.k), { sifra: n.a.sifra, locId: n.a.locId, qty: n.q }));
+    const popisId = (movs[0].extra?.popisId as string | undefined) ?? null;
+    const refs = clean({ docId: docRef?.id ?? null, popisId });
+    const noNull = Object.fromEntries(Object.entries(refs).filter(([, v]) => v !== null));
+    next.forEach(n => tx.set(doc(db, "companies", cid, "stock", n.k), { sifra: n.a.sifra, locId: n.a.locId, qty: n.q, ...noNull }));
     movs.forEach(m => tx.set(doc(col(cid, "movements")), {
       type: m.type, datum: m.datum, sifra: m.sifra, locId: m.locId, delta: m.delta, docId: docRef?.id ?? null,
       ...m.extra, createdAt: serverTimestamp(), createdBy: me.uid, createdByName: me.name

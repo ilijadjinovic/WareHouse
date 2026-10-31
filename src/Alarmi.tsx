@@ -8,7 +8,7 @@ import { Fail, errText, loadItems, loadLocs, pathOf, type Loc } from "./lib";
 
 export default function Alarmi({ companyId, role, alarms, reload }: { companyId: string; role: string; alarms: Alarm[]; reload: () => void }) {
   const { t } = useTranslation();
-  const canWrite = role === "admin" || role === "magacioner";
+  const canWrite = role === "admin" || role === "rukovodilac";
   const [items, setItems] = useState<Map<string, Item>>(new Map()); const [locs, setLocs] = useState<Loc[]>([]);
   const [f, setF] = useState({ sifra: "", locId: "", prag: "" }); const [err, setErr] = useState("");
   const cleared = useRef(false);
@@ -22,7 +22,7 @@ export default function Alarmi({ companyId, role, alarms, reload }: { companyId:
     Promise.all(stale.map(a => updateDoc(doc(db, "companies", companyId, "triggers", a.id), { nabavka: false }))).then(reload).catch(e => console.warn(e));
   }, [alarms]);
 
-  const opts = useMemo(() => locs.filter(l => l.type !== "pos").map(l => ({ id: l.id, label: pathOf(locs, l.id) })).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })), [locs]);
+  const opts = useMemo(() => locs.filter(l => l.type !== "pos" && l.active !== false).map(l => ({ id: l.id, label: pathOf(locs, l.id) })).sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true })), [locs]);
   const rows = [...alarms].sort((a, b) => Number(b.low) - Number(a.low) || a.sifra.localeCompare(b.sifra, undefined, { numeric: true }));
   const ref = (id: string) => doc(db, "companies", companyId, "triggers", id);
 
@@ -75,7 +75,7 @@ export default function Alarmi({ companyId, role, alarms, reload }: { companyId:
                   {canWrite && a.low && !a.nabavka && <button type="button" onClick={() => act(() => updateDoc(ref(a.id), { nabavka: true }))}>{t("alMark")}</button>}
                   {canWrite && a.low && a.nabavka && <button type="button" className="secondary" onClick={() => act(() => updateDoc(ref(a.id), { nabavka: false }))}>{t("alUnmark")}</button>}
                   {canWrite && <button type="button" className="ghost" onClick={() => editMin(a)}>{t("edit")}</button>}
-                  {role === "admin" && <button type="button" className="ghost danger" onClick={() => { if (confirm(t("confirmDelete"))) act(() => deleteDoc(ref(a.id))); }}>{t("del")}</button>}
+                  {canWrite && <button type="button" className="ghost danger" onClick={() => { if (confirm(t("confirmDelete"))) act(() => deleteDoc(ref(a.id))); }}>{t("del")}</button>}
                 </div></td>
               </tr>); })}</tbody></table></div>)}
     </section>

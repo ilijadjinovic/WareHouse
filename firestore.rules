@@ -10,8 +10,6 @@ service cloud.firestore {
 
     function roleIs(cid, roles) { return memberOf(cid) && prof().role in roles; }
     function approved(cid) { return get(/databases/$(db)/documents/companies/$(cid)).data.status == 'approved'; }
-    function canWrite(cid) { return master() || (roleIs(cid, ['admin','magacioner']) && approved(cid)); }
-    function canDeleteItem(cid) { return master() || (roleIs(cid, ['admin','rukovodilac']) && approved(cid)); }
     function strOk(k, n) { return request.resource.data.get(k, '') is string && request.resource.data.get(k, '').size() <= n; }
     function companyFieldsOk() {
       return request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 200
@@ -19,105 +17,177 @@ service cloud.firestore {
         && strOk('mesto', 200) && strOk('drzava', 200) && strOk('telefon', 200) && strOk('email', 200) && strOk('web', 200)
         && strOk('kontakt', 200) && strOk('racun', 200) && strOk('napomena', 500);
     }
-    function canDelete(cid) { return master() || (adminOf(cid) && approved(cid)); }
 
-    // Šifrarnik: ID dokumenta je šifra, pa je jedinstvenost zagarantovana.
-    match /companies/{cid}/items/{sifra} {
-      allow read: if master() || memberOf(cid);
-      allow create, update: if canWrite(cid)
-        && request.resource.data.keys().hasOnly(['sifra','kategorija','naziv','jm','napomena','createdAt'])
+    // Uloge: admin, rukovodilac, magacioner, administrativac (Master admin je van firme i samo prati).
+    function staff(cid) { return roleIs(cid, ['admin','rukovodilac','magacioner']) && approved(cid); }   // smeju da knjiže stanje
+    function anyRole(cid) { return roleIs(cid, ['admin','rukovodilac','magacioner','administrativac']) && approved(cid); }
+    function managers(cid) { return roleIs(cid, ['admin','rukovodilac']) && approved(cid); }
+
+    // Šifrarnik: ID dokumenta je šifra (jedinstvenost). Dodaju admin, rukovodilac i magacioner;
+    // menjaju, arhiviraju i brišu samo admin i rukovodilac.
+    function itemShape(sifra) {
+      return request.resource.data.keys().hasOnly(['sifra','kategorija','naziv','jm','napomena','createdAt','active'])
         && request.resource.data.keys().hasAll(['sifra','kategorija','naziv','jm'])
         && request.resource.data.sifra == sifra
         && request.resource.data.kategorija.size() > 0
         && request.resource.data.naziv.size() > 0
-        && request.resource.data.jm.size() > 0;
-      allow delete: if canDeleteItem(cid);
+        && request.resource.data.jm.size() > 0
+        && request.resource.data.get('active', true) is bool;
+    }
+    match /companies/{cid}/items/{sifra} {
+      allow read: if master() || memberOf(cid);
+      allow create: if staff(cid) && itemShape(sifra);
+      allow update: if managers(cid) && itemShape(sifra);
+      allow delete: if managers(cid);
     }
 
-    // Struktura magacina: magacin -> podmagacin -> pozicija (opciono).
+    // Struktura magacina: magacin -> podmagacin -> pozicija. Arhiviranje (active=false) umesto brisanja kad ima istoriju.
     match /companies/{cid}/locations/{lid} {
       allow read: if master() || memberOf(cid);
-      allow create, update: if canWrite(cid)
-        && request.resource.data.keys().hasOnly(['name','type','parentId','createdAt'])
+      allow create, update: if staff(cid)
+        && request.resource.data.keys().hasOnly(['name','type','parentId','createdAt','active'])
         && request.resource.data.type in ['warehouse','sub','pos']
-        && request.resource.data.name.size() > 0;
-      allow delete: if canDelete(cid);
+        && request.resource.data.name.size() > 0
+        && request.resource.data.get('active', true) is bool;
+      allow delete: if roleIs(cid, ['admin']) && approved(cid);
     }
 
-    function canPost(cid) { return master() || (roleIs(cid, ['admin','magacioner','rukovodilac']) && approved(cid)); }
+    // Kretanje i stanje se mogu upisati samo uz dokument (ili popis) koji je u istoj transakciji proknjižen.
+    // knjizenAt/stornoAt moraju biti jednaki vremenu zahteva, pa se isti dokument ne može "ponoviti" kasnije.
+    function refDocOk(cid, d) {
+      return d.get('docId', null) is string
+        && (getAfter(/databases/$(db)/documents/companies/$(cid)/docs/$(d.docId)).data.get('knjizenAt', null) == request.time
+         || getAfter(/databases/$(db)/documents/companies/$(cid)/docs/$(d.docId)).data.get('stornoAt', null) == request.time);
+    }
+    function refPopisOk(cid, d) {
+      return roleIs(cid, ['admin','rukovodilac'])
+        && d.get('popisId', null) is string
+        && getAfter(/databases/$(db)/documents/companies/$(cid)/popisi/$(d.popisId)).data.status in ['confirming','confirmed'];
+    }
 
     // Tekuće stanje po artiklu i lokaciji (upisuje se u istoj transakciji kao kretanje).
     match /companies/{cid}/stock/{sid} {
       allow read: if master() || memberOf(cid);
-      allow create, update: if canPost(cid)
-        && request.resource.data.keys().hasOnly(['sifra','locId','qty'])
-        && request.resource.data.qty is int && request.resource.data.qty >= 0;
+      allow create, update: if staff(cid)
+        && request.resource.data.keys().hasOnly(['sifra','locId','qty','docId','popisId'])
+        && request.resource.data.keys().hasAll(['sifra','locId','qty'])
+        && request.resource.data.qty is int && request.resource.data.qty >= 0
+        && (refDocOk(cid, request.resource.data) || refPopisOk(cid, request.resource.data));
       allow delete: if false;
     }
 
     // Dnevnik kretanja: samo se dopisuje, nikad se ne menja ni briše.
     match /companies/{cid}/movements/{mid} {
       allow read: if master() || memberOf(cid);
-      allow create: if canPost(cid)
+      allow create: if staff(cid)
         && request.resource.data.keys().hasOnly(['type','datum','sifra','locId','delta','docId','popisId','warehouseId','razlog','stornoOd','createdAt','createdBy','createdByName'])
         && request.resource.data.keys().hasAll(['type','datum','sifra','locId','delta','createdAt','createdBy','createdByName'])
         && request.resource.data.type in ['popis','ulaz','izlaz','prenos','storno']
         && request.resource.data.delta is int && request.resource.data.delta != 0
-        && request.resource.data.createdBy == request.auth.uid;
+        && request.resource.data.createdBy == request.auth.uid
+        && ((request.resource.data.type == 'popis' && refPopisOk(cid, request.resource.data))
+          || (request.resource.data.type != 'popis' && refDocOk(cid, request.resource.data)));
       allow update, delete: if false;
     }
 
-    // Dokumenti ulaza, izlaza i prenosa. Izlaz čeka odobrenje rukovodioca ili admina.
+    // Dokumenti ulaza, izlaza i prenosa.
+    // Tok: nacrt (administrativac ili magacioner) -> proknjizen (ulaz/prenos, magacioner) ili cekanje (izlaz) -> proknjizen/odbijen (rukovodilac ili admin).
+    // Niko osim admina ne odobrava sopstveni izlaz. Knjiženi dokument se ne menja: samo storno (rukovodilac/admin), a magacioner traži storno.
+    function docKeysOk() {
+      return request.resource.data.keys().hasOnly(['type','datum','status','lines','magacionerUid','magacionerIme','createdAt','nacin','otpremnica','dobavljac','osnov','preuzeo','napomena','razlog',
+        'eksterniId','izvor','pripremioIme','pripremioUid','knjizenAt','odobrio','odobrioUid','odobrenoAt','storno','stornoAt','stornoZahtev']);
+    }
     match /companies/{cid}/docs/{id} {
       allow read: if master() || memberOf(cid);
-      allow create: if roleIs(cid, ['admin','magacioner']) && approved(cid)
+      allow create: if approved(cid) && docKeysOk()
+        && request.resource.data.keys().hasAll(['type','datum','status','lines','magacionerUid','createdAt'])
         && request.resource.data.type in ['ulaz','izlaz','prenos']
-        && request.resource.data.status in ['cekanje','proknjizen']
-        && (request.resource.data.type != 'izlaz' || request.resource.data.status == 'cekanje')
-        && request.resource.data.keys().hasOnly(['type','datum','status','lines','magacionerUid','magacionerIme','createdAt','nacin','otpremnica','dobavljac','osnov','preuzeo','napomena','razlog']);
-      allow update: if master()
-        || (approved(cid) && resource.data.status == 'cekanje' && roleIs(cid, ['admin','rukovodilac'])
-            && request.resource.data.status in ['proknjizen','odbijen']
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','odobrio','odobrioUid','odobrenoAt']))
-        || (adminOf(cid) && resource.data.status == 'proknjizen' && request.resource.data.status == 'storniran'
-            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','storno']));
-      allow delete: if false;
+        && request.resource.data.magacionerUid == request.auth.uid
+        && ((roleIs(cid, ['admin','magacioner','administrativac']) && request.resource.data.status == 'nacrt')
+         || (roleIs(cid, ['admin','magacioner']) && request.resource.data.type == 'izlaz' && request.resource.data.status == 'cekanje')
+         || (roleIs(cid, ['admin','magacioner']) && request.resource.data.type != 'izlaz' && request.resource.data.status == 'proknjizen'
+             && request.resource.data.get('knjizenAt', null) == request.time));
+      allow update: if approved(cid) && (
+        // 1) nacrt: magacioner/admin ga menja ili knjiži
+        (resource.data.status == 'nacrt' && roleIs(cid, ['admin','magacioner']) && docKeysOk()
+          && request.resource.data.type == resource.data.type
+          && (request.resource.data.status == 'nacrt'
+           || (request.resource.data.type == 'izlaz' && request.resource.data.status == 'cekanje')
+           || (request.resource.data.type != 'izlaz' && request.resource.data.status == 'proknjizen'
+               && request.resource.data.get('knjizenAt', null) == request.time)))
+        // 1b) administrativac menja samo svoj nacrt
+        || (resource.data.status == 'nacrt' && roleIs(cid, ['administrativac']) && docKeysOk()
+          && resource.data.magacionerUid == request.auth.uid && request.resource.data.magacionerUid == request.auth.uid
+          && request.resource.data.type == resource.data.type && request.resource.data.status == 'nacrt')
+        // 2) odobravanje izlaza
+        || (resource.data.status == 'cekanje' && roleIs(cid, ['admin','rukovodilac'])
+          && (resource.data.magacionerUid != request.auth.uid || roleIs(cid, ['admin']))
+          && request.resource.data.status in ['proknjizen','odbijen']
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','odobrio','odobrioUid','odobrenoAt','knjizenAt'])
+          && (request.resource.data.status != 'proknjizen' || request.resource.data.get('knjizenAt', null) == request.time))
+        // 3) storno
+        || (resource.data.status == 'proknjizen' && roleIs(cid, ['admin','rukovodilac'])
+          && request.resource.data.status == 'storniran'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status','storno','stornoAt','stornoZahtev'])
+          && request.resource.data.get('stornoAt', null) == request.time)
+        // 4) magacioner traži storno (odluku donosi rukovodilac ili admin)
+        || (resource.data.status == 'proknjizen' && roleIs(cid, ['magacioner'])
+          && request.resource.data.status == 'proknjizen'
+          && resource.data.get('stornoZahtev', null) == null
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stornoZahtev'])
+          && request.resource.data.stornoZahtev.uid == request.auth.uid)
+        // 5) odbijanje zahteva za storno
+        || (resource.data.status == 'proknjizen' && roleIs(cid, ['admin','rukovodilac'])
+          && request.resource.data.status == 'proknjizen'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['stornoZahtev']))
+      );
+      allow delete: if approved(cid) && resource.data.status == 'nacrt'
+        && (roleIs(cid, ['admin','magacioner'])
+            || (roleIs(cid, ['administrativac']) && resource.data.magacionerUid == request.auth.uid));
     }
 
-    // Popis magacina (nacrt pa potvrđen).
+    // Popis. Tok: draft -> cekanje (magacioner šalje) -> confirming (rukovodilac/admin potvrđuje, tada se knjiže razlike) -> confirmed.
+    // Administrativac samo upisuje brojanje u nacrt. Razlike knjiži samo rukovodilac ili admin.
+    function popisKeysOk() {
+      return request.resource.data.keys().hasOnly(['warehouseId','datum','status','lines','updatedAt','confirmedBy','confirmedAt','tip','komisija','slepo','poslaoIme']);
+    }
     match /companies/{cid}/popisi/{pid} {
       allow read: if master() || memberOf(cid);
-      allow create: if canWrite(cid)
-        && request.resource.data.keys().hasOnly(['warehouseId','datum','status','lines','updatedAt','confirmedBy','confirmedAt'])
-        && request.resource.data.status in ['draft','confirmed'];
-      allow update: if canWrite(cid) && resource.data.status == 'draft'
-        && request.resource.data.keys().hasOnly(['warehouseId','datum','status','lines','updatedAt','confirmedBy','confirmedAt'])
-        && request.resource.data.status in ['draft','confirmed'];
+      allow create: if approved(cid) && popisKeysOk()
+        && ((roleIs(cid, ['admin','magacioner','administrativac']) && request.resource.data.status == 'draft')
+         || (roleIs(cid, ['admin','magacioner']) && request.resource.data.status == 'cekanje')
+         || (roleIs(cid, ['admin','rukovodilac']) && request.resource.data.status == 'confirming'));
+      allow update: if approved(cid) && popisKeysOk() && (
+        (resource.data.status == 'draft' && roleIs(cid, ['admin','magacioner','administrativac']) && request.resource.data.status == 'draft')
+        || (resource.data.status in ['draft','cekanje'] && roleIs(cid, ['admin','magacioner']) && request.resource.data.status in ['draft','cekanje'])
+        || (resource.data.status in ['draft','cekanje'] && roleIs(cid, ['admin','rukovodilac']) && request.resource.data.status in ['draft','confirming'])
+        || (resource.data.status == 'confirming' && roleIs(cid, ['admin','rukovodilac']) && request.resource.data.status in ['confirming','confirmed']));
       allow delete: if false;
     }
 
     // Dnevna stanja (stanje na kraju svakog dana) i pomoćni zapis o tome od kog datuma treba preračunati.
+    // Računaju se iz dnevnika kretanja, pa ih sme da dopuni svaka uloga firme.
     match /companies/{cid}/snapshots/{day} {
       allow read: if master() || memberOf(cid);
-      allow create, update: if canPost(cid)
+      allow create, update: if anyRole(cid)
         && request.resource.data.keys().hasOnly(['datum','stanje','updatedAt'])
         && request.resource.data.stanje is map;
       allow delete: if false;
     }
     match /companies/{cid}/meta/{m} {
       allow read: if master() || memberOf(cid);
-      allow create, update: if canPost(cid) && request.resource.data.keys().hasOnly(['dirtyFrom']);
+      allow create, update: if anyRole(cid) && request.resource.data.keys().hasOnly(['dirtyFrom']);
       allow delete: if false;
     }
 
-    // Trigeri (minimalne zalihe) po artiklu i lokaciji; brisanje samo admin.
+    // Trigeri (minimalne zalihe) po artiklu i lokaciji. Podešavaju ih rukovodilac i admin.
     match /companies/{cid}/triggers/{tid} {
       allow read: if master() || memberOf(cid);
-      allow create, update: if canWrite(cid)
+      allow create, update: if managers(cid)
         && request.resource.data.keys().hasOnly(['sifra','locId','prag','nabavka','createdAt'])
         && request.resource.data.keys().hasAll(['sifra','locId','prag'])
         && request.resource.data.prag is int && request.resource.data.prag >= 0;
-      allow delete: if canDelete(cid);
+      allow delete: if managers(cid);
     }
 
     // Master admin: dokument se pravi ručno u konzoli, klijent ne može da piše.
@@ -156,14 +226,14 @@ service cloud.firestore {
               && getAfter(/databases/$(db)/documents/companies/$(request.resource.data.companyId)).data.ownerUid == uid)
         || (adminOf(request.resource.data.companyId)
               && get(/databases/$(db)/documents/companies/$(request.resource.data.companyId)).data.status == 'approved'
-              && request.resource.data.role in ['admin','rukovodilac','magacioner']
+              && request.resource.data.role in ['admin','rukovodilac','magacioner','administrativac']
               && request.resource.data.active == true
               && request.resource.data.keys().hasOnly(['email','companyId','role','active','ime']));
 
       allow update: if master()
         || (adminOf(resource.data.companyId) && request.auth.uid != uid
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['role','active'])
-              && request.resource.data.role in ['admin','rukovodilac','magacioner'])
+              && request.resource.data.role in ['admin','rukovodilac','magacioner','administrativac'])
         // Korisnik menja samo svoje lične podatke (ne ulogu, firmu, aktivnost ni email).
         || (signed() && request.auth.uid == uid && resource.data.get('active', true) == true
               && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['ime','prezime','telefon','pozicija'])

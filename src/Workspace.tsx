@@ -27,14 +27,14 @@ export default function Workspace({ companyId, role, company, me, user, onChange
   useEffect(() => { syncSnapshots(companyId).catch(e => console.warn(e)); }, [companyId]);
   useEffect(() => { if (tab === "home" || tab === "alarmi") reloadAlarms(); }, [tab, reloadAlarms]);
   const low = alarms.filter(a => a.low);
-  const tabs = ["home", "stock", "alarmi", "ulaz", "izlaz", "prenos", ...(role !== "rukovodilac" ? ["popis"] : []), "istorija", "izvestaj", "items", "locations", ...(role === "admin" ? ["users"] : [])];
+  const tabs = ["home", "stock", "alarmi", "ulaz", "izlaz", "prenos", "popis", "istorija", "izvestaj", "items", "locations", ...(role === "admin" ? ["users"] : [])];
   const banner = low.length > 0 && tab !== "alarmi" ? (
     <div className="panel" style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, flexWrap: "wrap", borderColor: low.some(a => !a.nabavka) ? "var(--color-danger)" : "var(--color-warning, #f5a623)" }}>
       <span>⚠️ {t("alBanner", { n: low.length })}</span><button type="button" onClick={() => setTab("alarmi")}>{t("alView")}</button></div>) : null;
   return (
     <Shell menu={tabs.map(k => ({ key: k, icon: ICON[k], label: t("nav_" + k), badge: k === "alarmi" ? low.length : undefined }))} banner={banner} active={tab} onSelect={setTab}
       eyebrow={company.name} title={t("nav_" + tab)} name={me.name} pill={t("role_" + role)} onProfile={() => setTab("profile")}>
-      {tab === "home" && <Home companyId={companyId} role={role} go={setTab} />}
+      {tab === "home" && <Home companyId={companyId} role={role} uid={me.uid} go={setTab} />}
       {tab === "profile" && <Profile user={user} kind="member" role={role} companyId={companyId} company={company} onChanged={onChanged} />}
       {tab === "stock" && <Stock companyId={companyId} />}
       {tab === "alarmi" && <Alarmi companyId={companyId} role={role} alarms={alarms} reload={reloadAlarms} />}

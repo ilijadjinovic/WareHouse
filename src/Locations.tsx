@@ -1,13 +1,15 @@
 import { useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { addDoc, collection, deleteDoc, doc, getDocs, serverTimestamp, updateDoc, writeBatch } from "firebase/firestore";
+import { addDoc, collection, deleteDoc, doc, getDocs, limit, query, serverTimestamp, updateDoc, where, writeBatch } from "firebase/firestore";
 import { db } from "./firebase";
+import { col as colOf, descendants, isActive, loadStock } from "./lib";
 
-type Loc = { id: string; name: string; type: "warehouse" | "sub" | "pos"; parentId: string | null };
+type Loc = { id: string; name: string; type: "warehouse" | "sub" | "pos"; parentId: string | null; active?: boolean };
 
 export default function Locations({ companyId, role, regNames }: { companyId: string; role: string; regNames: string[] }) {
   const { t } = useTranslation();
-  const canWrite = role === "admin" || role === "magacioner";
+  const canWrite = role === "admin" || role === "rukovodilac" || role === "magacioner";
+  const [showArch, setShowArch] = useState(false);
   const [locs, setLocs] = useState<Loc[]>([]); const [err, setErr] = useState("");
   const col = collection(db, "companies", companyId, "locations");
   const load = async () => {
@@ -33,8 +35,24 @@ export default function Locations({ companyId, role, regNames }: { companyId: st
   };
   const remove = async (l: Loc) => {
     setErr(""); if (kids(l.id).length) { setErr(t("errLocDelete")); return; }
-    if (!confirm(t("confirmDelete"))) return;
-    try { await deleteDoc(doc(col, l.id)); await load(); } catch { setErr(t("errUpdate")); }
+    try {
+      const used = await getDocs(query(colOf(companyId, "movements"), where("locId", "==", l.id), limit(1)));
+      if (!used.empty) { setErr(t("errLocHistory")); return; }
+      if (!confirm(t("confirmDelete"))) return;
+      await deleteDoc(doc(col, l.id)); await load();
+    } catch { setErr(t("errUpdate")); }
+  };
+  const setActive = async (l: Loc, on: boolean) => {
+    setErr("");
+    try {
+      if (!on) {
+        if (kids(l.id).some(isActive)) { setErr(t("errLocActiveKids")); return; }
+        const scope = descendants(locs, l.id); let n = 0;
+        (await loadStock(companyId)).forEach(v => { if (scope.has(v.locId)) n += v.qty; });
+        if (n > 0) { setErr(t("errLocStock", { n })); return; }
+      }
+      await updateDoc(doc(col, l.id), { active: on }); await load();
+    } catch { setErr(t("errUpdate")); }
   };
   const fromReg = async () => {
     setErr("");
@@ -45,14 +63,15 @@ export default function Locations({ companyId, role, regNames }: { companyId: st
     } catch { setErr(t("errSave")); }
   };
 
-  const node = (l: Loc, depth: number): React.ReactNode => (
+  const node = (l: Loc, depth: number): React.ReactNode => (!showArch && !isActive(l)) ? null : (
     <div key={l.id}>
-      <div className="row" style={{ paddingLeft: depth * 24 }}>
-        <div><strong>{l.name}</strong> <span className="hint">{t("loc_" + l.type)}</span></div>
+      <div className="row" style={{ paddingLeft: depth * 24, opacity: isActive(l) ? 1 : 0.55 }}>
+        <div><strong>{l.name}</strong> <span className="hint">{t("loc_" + l.type)}</span>{!isActive(l) && <span className="badge badge-gray" style={{ marginLeft: 8 }}>{t("archived")}</span>}</div>
         <div className="actions">
-          {canWrite && l.type === "warehouse" && <button className="ghost" onClick={() => add(l.id, "sub")}>{t("addSub")}</button>}
-          {canWrite && l.type !== "pos" && <button className="ghost" onClick={() => add(l.id, "pos")}>{t("addPos")}</button>}
+          {canWrite && isActive(l) && l.type === "warehouse" && <button className="ghost" onClick={() => add(l.id, "sub")}>{t("addSub")}</button>}
+          {canWrite && isActive(l) && l.type !== "pos" && <button className="ghost" onClick={() => add(l.id, "pos")}>{t("addPos")}</button>}
           {canWrite && <button className="ghost" onClick={() => rename(l)}>{t("rename")}</button>}
+          {canWrite && <button className="ghost" onClick={() => setActive(l, !isActive(l))}>{t(isActive(l) ? "archive" : "restore")}</button>}
           {role === "admin" && <button className="ghost danger" onClick={() => remove(l)}>{t("del")}</button>}
         </div>
       </div>
@@ -63,6 +82,7 @@ export default function Locations({ companyId, role, regNames }: { companyId: st
   const top = kids(null);
   return (
     <section className="panel">
+      <div className="toolbar"><label className="inline"><input type="checkbox" checked={showArch} onChange={e => setShowArch(e.target.checked)} />{t("showArchived")}</label></div>
       {canWrite && <div className="toolbar"><button onClick={() => add(null, "warehouse")}>{t("addWarehouse")}</button>
         {top.length === 0 && regNames.length > 0 && <button className="secondary" onClick={fromReg}>{t("createFromReg", { names: regNames.join(", ") })}</button>}</div>}
       {top.length === 0 ? <p>{t("noLocations")}</p> : top.map(l => node(l, 0))}
