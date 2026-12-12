@@ -9,7 +9,7 @@ import Workspace from "./Workspace";
 import Profile, { fullName, type CompanyDoc } from "./Profile";
 
 type UserDoc = { companyId: string; role: string; active?: boolean; ime?: string; prezime?: string };
-type Company = CompanyDoc & { status: "pending" | "approved" | "rejected" };
+type Company = CompanyDoc & { status: "pending" | "approved" | "rejected" | "suspended" };
 
 function Login() {
   const { t } = useTranslation();
@@ -108,6 +108,7 @@ export default function App() {
   if (profile.active === false) return <AuthBox logout><p>{t("inactive")}</p></AuthBox>;
   if (!company) return <AuthBox logout><p>{t("noAccess")}</p></AuthBox>;
   if (company.status === "pending") return <AuthBox logout><h2>{t("pendingTitle")}</h2><p>{t("pendingText", { name: company.name })}</p></AuthBox>;
+  if (company.status === "suspended") return <AuthBox logout><h2>{t("suspendedTitle")}</h2><p>{t("suspendedText", { name: company.name })}</p></AuthBox>;
   if (company.status === "rejected") return <AuthBox logout><p>{t("rejectedText", { name: company.name })}</p></AuthBox>;
   return <Workspace companyId={profile.companyId} role={profile.role} company={company} user={user} onChanged={() => load(user, true)}
     me={{ uid: user.uid, name: fullName(profile) || user.displayName || user.email || "" }} />;
