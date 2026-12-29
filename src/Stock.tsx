@@ -17,7 +17,7 @@ export default function Stock({ companyId }: { companyId: string }) {
       const r = m.get(s.sifra) ?? { total: 0, parts: [] }; r.total += s.qty; r.parts.push(`${pathOf(locs, s.locId)}: ${s.qty}`); m.set(s.sifra, r);
     });
     return [...m.entries()].map(([sifra, r]) => ({ sifra, it: items.get(sifra), ...r }))
-      .filter(r => (!cat || r.it?.kategorija === cat) && (!q || (r.sifra + " " + (r.it?.naziv ?? "")).toLowerCase().includes(q.toLowerCase())))
+      .filter(r => (!cat || r.it?.kategorija === cat) && (!q || (r.sifra + " " + (r.it?.naziv ?? "") + " " + (r.it?.model ?? "")).toLowerCase().includes(q.toLowerCase())))
       .sort((a, b) => a.sifra.localeCompare(b.sifra, undefined, { numeric: true }));
   }, [stock, scope, items, locs, q, cat]);
   const cats = [...new Set([...items.values()].map(i => i.kategorija))].sort();
@@ -32,8 +32,8 @@ export default function Stock({ companyId }: { companyId: string }) {
       </div>
       {rows.length === 0 ? <p>{t("noStock")}</p> : (
         <div className="table-wrap"><table className="data-table">
-          <thead><tr><th>{t("sifra")}</th><th>{t("naziv")}</th><th>{t("kategorija")}</th><th>{t("total")}</th><th>{t("jm")}</th><th>{t("perLoc")}</th></tr></thead>
-          <tbody>{rows.map(r => <tr key={r.sifra}><td>{r.sifra}</td><td>{r.it?.naziv}</td><td>{r.it?.kategorija}</td><td><strong>{r.total}</strong></td><td>{r.it?.jm}</td><td className="wrap-col">{r.parts.join(" · ")}</td></tr>)}</tbody></table></div>
+          <thead><tr><th>{t("sifra")}</th><th>{t("naziv")}</th><th>{t("model")}</th><th>{t("kategorija")}</th><th>{t("total")}</th><th>{t("jm")}</th><th>{t("perLoc")}</th></tr></thead>
+          <tbody>{rows.map(r => <tr key={r.sifra}><td>{r.sifra}</td><td>{r.it?.naziv}</td><td>{r.it?.model}</td><td>{r.it?.kategorija}</td><td><strong>{r.total}</strong></td><td>{r.it?.jm}</td><td className="wrap-col">{r.parts.join(" · ")}</td></tr>)}</tbody></table></div>
       )}
     </section>
   );

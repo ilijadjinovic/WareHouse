@@ -26,12 +26,13 @@ service cloud.firestore {
     // Šifrarnik: ID dokumenta je šifra (jedinstvenost). Dodaju admin, rukovodilac i magacioner;
     // menjaju, arhiviraju i brišu samo admin i rukovodilac.
     function itemShape(sifra) {
-      return request.resource.data.keys().hasOnly(['sifra','kategorija','naziv','jm','napomena','createdAt','active'])
+      return request.resource.data.keys().hasOnly(['sifra','kategorija','naziv','model','jm','napomena','createdAt','active'])
         && request.resource.data.keys().hasAll(['sifra','kategorija','naziv','jm'])
         && request.resource.data.sifra == sifra
         && request.resource.data.kategorija.size() > 0
         && request.resource.data.naziv.size() > 0
         && request.resource.data.jm.size() > 0
+        && request.resource.data.get('model', '') is string
         && request.resource.data.get('active', true) is bool;
     }
     match /companies/{cid}/items/{sifra} {

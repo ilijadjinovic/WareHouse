@@ -1,76 +1,133 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import readXlsxFile from "read-excel-file";
+import readXlsxFile, { readSheetNames } from "read-excel-file";
 import { doc, serverTimestamp, writeBatch } from "firebase/firestore";
 import { db } from "./firebase";
-import { validSifra, type Item } from "./Items";
+import type { Item } from "./itemRules";
+import { assign, columnsOf, fillable, guessHeader, guessPicks, parseRows, text, type Field, type Pick } from "./importParse";
 
-const N = (v: unknown) => String(v ?? "").trim();
-type K = Exclude<keyof Item, "active">;
-const COLS: Record<K, string[]> = {
-  sifra: ["ŠIFRA", "SIFRA"], kategorija: ["KATEGORIJA"], naziv: ["NAZIV ARTIKLA", "NAZIV"],
-  jm: ["J. MERE", "J.MERE", "JM", "JEDINICA MERE"], napomena: ["NAPOMENA"]
-};
-type Parsed = { row: number; item: Item; status: "new" | "exists" | "error"; why?: string };
+const PICKS: Pick[] = ["sifra", "kategorija", "naziv", "model", "jm", "napomena", "sifraModel"];
+const REQUIRED: Field[] = ["sifra", "naziv", "kategorija", "jm"];
 
-export default function ImportItems({ companyId, existing, onDone }: { companyId: string; existing: Set<string>; onDone: () => void }) {
+type Props = { companyId: string; existing: Map<string, Item>; canUpdate: boolean; onDone: () => void };
+
+export default function ImportItems({ companyId, existing, canUpdate, onDone }: Props) {
   const { t } = useTranslation();
-  const [rows, setRows] = useState<Parsed[] | null>(null); const [msg, setMsg] = useState(""); const [busy, setBusy] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [sheets, setSheets] = useState<string[]>([]); const [sheet, setSheet] = useState("");
+  const [data, setData] = useState<unknown[][] | null>(null);
+  const [header, setHeader] = useState(0); const [picks, setPicks] = useState<Pick[]>([]);
+  const [defKategorija, setDefKategorija] = useState(""); const [defJm, setDefJm] = useState("");
+  const [replaceSlash, setReplaceSlash] = useState(true); const [fill, setFill] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null); const [busy, setBusy] = useState(false);
 
-  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0]; if (!file) return; setMsg(""); setRows(null);
-    try {
-      let data;
-      try { data = await readXlsxFile(file, { sheet: "ŠIFRARNIK" }); } catch { data = await readXlsxFile(file); }
-      const head = (data[0] ?? []).map(h => N(h).toUpperCase());
-      const idx = {} as Record<K, number>; const missing: string[] = [];
-      (Object.keys(COLS) as (K)[]).forEach(k => {
-        idx[k] = head.findIndex(h => COLS[k].includes(h));
-        if (idx[k] < 0 && k !== "napomena") missing.push(COLS[k][0]);
-      });
-      if (missing.length) { setMsg(t("importMissing", { cols: missing.join(", ") })); return; }
-      const seen = new Set<string>(); const out: Parsed[] = [];
-      data.slice(1).forEach((r, n) => {
-        if (r.every(c => N(c) === "")) return;
-        const item: Item = { sifra: N(r[idx.sifra]), kategorija: N(r[idx.kategorija]), naziv: N(r[idx.naziv]), jm: N(r[idx.jm]), napomena: idx.napomena >= 0 ? N(r[idx.napomena]) : "" };
-        let status: Parsed["status"] = "new"; let why: string | undefined;
-        if (!item.sifra || !item.kategorija || !item.naziv || !item.jm) { status = "error"; why = t("errEmpty"); }
-        else if (!validSifra(item.sifra)) { status = "error"; why = t("errSifraChars"); }
-        else if (seen.has(item.sifra)) { status = "error"; why = t("errDupFile"); }
-        else if (existing.has(item.sifra)) status = "exists";
-        if (item.sifra) seen.add(item.sifra);
-        out.push({ row: n + 2, item, status, why });
-      });
-      setRows(out);
-    } catch (ex) { console.error(ex); setMsg(t("importRead")); }
+  const width = useMemo(() => data ? data.reduce((w, r) => Math.max(w, r.length), 0) : 0, [data]);
+  const applyHeader = (d: unknown[][], h: number) => {
+    setHeader(h); setPicks(guessPicks(d[h] ?? [], d.reduce((w, r) => Math.max(w, r.length), 0)));
   };
+  const loadSheet = async (f: File, name: string) => {
+    setMsg(null); setData(null); setSheet(name);
+    try {
+      const d = await readXlsxFile(f, { sheet: name }) as unknown[][];
+      if (!d.length) { setMsg({ ok: false, text: t("impEmptySheet") }); return; }
+      setData(d); applyHeader(d, guessHeader(d));
+    } catch (ex) { console.error(ex); setMsg({ ok: false, text: t("importRead") }); }
+  };
+  const onFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0]; if (!f) return;
+    setFile(f); setData(null); setSheets([]); setMsg(null); setFill(false); setDefKategorija(""); setDefJm("");
+    try {
+      const names = await readSheetNames(f);
+      setSheets(names);
+      await loadSheet(f, names.includes("ŠIFRARNIK") ? "ŠIFRARNIK" : names[0]);
+    } catch (ex) { console.error(ex); setMsg({ ok: false, text: t("importRead") }); }
+  };
+
+  const cols = columnsOf(picks);
+  // Kategorija i J. mere mogu da dođu iz upisane vrednosti; šifra i naziv moraju iz kolone.
+  const missing = REQUIRED.filter(f => cols[f] < 0 && !(f === "kategorija" && defKategorija.trim()) && !(f === "jm" && defJm.trim()));
+  const rows = useMemo(
+    () => data ? parseRows(data, { header, picks, defKategorija, defJm, replaceSlash }, existing) : [],
+    [data, header, picks, defKategorija, defJm, replaceSlash, existing]);
+  const ready = !!data && missing.length === 0;
+  const fresh = rows.filter(r => r.status === "new");
+  const errs = rows.filter(r => r.status === "error");
+  const toFill = canUpdate && cols.model >= 0 && cols.sifra >= 0 ? fillable(rows, existing) : [];
+  const fillCount = fill ? toFill.length : 0;
+  const replaced = rows.filter(r => r.replaced).length;
 
   const run = async () => {
-    if (!rows) return; setBusy(true); setMsg("");
-    const fresh = rows.filter(r => r.status === "new");
+    setBusy(true); setMsg(null);
+    let added = 0, filled = 0;
+    const ref = (s: string) => doc(db, "companies", companyId, "items", s);
     try {
       for (let i = 0; i < fresh.length; i += 400) {
-        const b = writeBatch(db);
-        fresh.slice(i, i + 400).forEach(r => b.set(doc(db, "companies", companyId, "items", r.item.sifra), { ...r.item, createdAt: serverTimestamp() }));
-        await b.commit();
+        const part = fresh.slice(i, i + 400); const b = writeBatch(db);
+        part.forEach(r => {
+          const { model, ...rest } = r.item;
+          b.set(ref(r.item.sifra), { ...rest, ...(model ? { model } : {}), createdAt: serverTimestamp() });
+        });
+        await b.commit(); added += part.length;
       }
-      setMsg(t("importDone", { n: fresh.length })); setRows(null); onDone();
-    } catch (ex) { console.error(ex); setMsg(t("errSave")); }
-    setBusy(false);
+      if (fill) for (let i = 0; i < toFill.length; i += 400) {
+        const part = toFill.slice(i, i + 400); const b = writeBatch(db);
+        part.forEach(r => b.update(ref(r.item.sifra), { model: r.item.model }));
+        await b.commit(); filled += part.length;
+      }
+      setMsg({ ok: true, text: t("impDone", { n: added, m: filled }) });
+      setData(null); setSheets([]); setFill(false);
+    } catch (ex) {
+      console.error(ex);
+      setMsg({ ok: false, text: `${t("errSave")} ${t("impDone", { n: added, m: filled })} ${cols.model >= 0 ? t("impRules") : ""}` });
+    }
+    setBusy(false); onDone();
   };
 
-  const c = (s: string) => rows?.filter(r => r.status === s).length ?? 0;
-  const errs = rows?.filter(r => r.status === "error") ?? [];
+  const first = data?.slice(header + 1).filter(r => r.some(c => text(c) !== "")).slice(0, 5) ?? [];
   return (
     <div className="subform">
       <p className="hint">{t("importHelp")}</p>
-      <input type="file" accept=".xlsx" onChange={onFile} />
-      {rows && <>
-        <p>{t("importNew")}: <strong>{c("new")}</strong> · {t("importExisting")}: {c("exists")} · {t("importErrors")}: {errs.length}</p>
-        {errs.slice(0, 20).map(r => <p className="err" key={r.row}>{t("row")} {r.row}: {r.item.sifra || "—"} ({r.why})</p>)}
-        <button disabled={busy || c("new") === 0} onClick={run}>{t("importDo")} ({c("new")})</button>
+      <input type="file" accept=".xlsx" onChange={onFile} disabled={busy} />
+
+      {file && sheets.length > 0 && (
+        <div className="toolbar">
+          <label>{t("impSheet")}
+            <select value={sheet} onChange={e => loadSheet(file, e.target.value)}>{sheets.map(s => <option key={s}>{s}</option>)}</select></label>
+          {data && <label>{t("impHeaderRow")}
+            <select value={header} onChange={e => applyHeader(data, Number(e.target.value))}>
+              {data.slice(0, 30).map((r, i) => <option key={i} value={i}>{i + 1}: {r.map(text).filter(Boolean).slice(0, 4).join(" | ").slice(0, 70)}</option>)}
+            </select></label>}
+        </div>
+      )}
+
+      {data && <>
+        <p>{t("impPick")}</p>
+        <div className="table-wrap"><table className="data-table">
+          <thead><tr>{Array.from({ length: width }, (_, i) => (
+            <th key={i}>
+              <div>{text(data[header]?.[i]) || t("impColumn", { n: i + 1 })}</div>
+              <select aria-label={t("impColumn", { n: i + 1 })} value={picks[i] ?? ""} onChange={e => setPicks(assign(picks, i, e.target.value as Pick))}>
+                <option value="">{t("impSkip")}</option>
+                {PICKS.map(p => <option key={p} value={p}>{t(p)}</option>)}
+              </select>
+            </th>))}</tr></thead>
+          <tbody>{first.map((r, n) => <tr key={n}>{Array.from({ length: width }, (_, i) => <td key={i}>{text(r[i]).slice(0, 60)}</td>)}</tr>)}</tbody>
+        </table></div>
+
+        <div className="toolbar">
+          <label>{t("impDefKategorija")}<input value={defKategorija} onChange={e => setDefKategorija(e.target.value)} /></label>
+          <label>{t("impDefJm")}<input value={defJm} onChange={e => setDefJm(e.target.value)} placeholder="kom" /></label>
+        </div>
+        <label className="inline"><input type="checkbox" checked={replaceSlash} onChange={e => setReplaceSlash(e.target.checked)} />{t("impSlash")}{replaced > 0 && ` (${replaced})`}</label>
+
+        {!ready ? <p className="err">{t("importMissing", { cols: missing.map(f => t(f)).join(", ") })}</p> : <>
+          <p>{t("importNew")}: <strong>{fresh.length}</strong> · {t("importExisting")}: {rows.length - fresh.length - errs.length} · {t("importErrors")}: {errs.length}</p>
+          {errs.slice(0, 20).map(r => <p className="err" key={r.row}>{t("row")} {r.row}: {r.item.sifra || "—"} ({t(r.why!)})</p>)}
+          {toFill.length > 0 && <label className="inline"><input type="checkbox" checked={fill} onChange={e => setFill(e.target.checked)} />{t("impFill", { n: toFill.length })}</label>}
+          <div className="actions"><button type="button" disabled={busy || fresh.length + fillCount === 0} onClick={run}>{t("importDo")} ({fresh.length + fillCount})</button></div>
+        </>}
       </>}
-      {msg && <p className={msg.startsWith("Uvezeno") || msg.startsWith("Imported") ? "" : "err"} role="status">{msg}</p>}
+      {msg && <p className={msg.ok ? "ok" : "err"} role="status">{msg.text}</p>}
     </div>
   );
 }
