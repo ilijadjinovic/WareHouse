@@ -99,7 +99,7 @@ export default function Izvestaj({ companyId, companyName, me }: { companyId: st
             </div>
             <div className="table-wrap"><table className="data-table">
               <thead><tr><th>{t("sifra")}</th><th>{t("naziv")}</th><th>{t("jm")}</th><th>{t("rStart")}</th><th>{t("rIn")}</th><th>{t("rOut")}</th><th>{t("rTransfer")}</th><th>{t("rCount")}</th><th>{t("rStorno")}</th><th>{t("rChange")}</th><th>{t("rEnd")}</th></tr></thead>
-              <tbody>{res.rows.map(r => <tr key={r.sifra}><td>{r.sifra}</td><td className="wrap-col">{r.naziv}</td><td>{r.jm}</td><td>{r.start}</td>
+              <tbody>{res.rows.map(r => <tr key={r.sifra}><td>{r.sifra}</td><td><div className="cell-naziv">{r.naziv}</div></td><td>{r.jm}</td><td>{r.start}</td>
                 <td>{signed(r.ulaz)}</td><td>{signed(r.izlaz)}</td><td>{signed(r.prenos)}</td><td>{signed(r.popis)}</td><td>{signed(r.storno)}</td>
                 <td>{signed(r.change)}</td><td style={{ color: r.start + r.change !== r.end ? "var(--color-danger)" : undefined }}><strong>{r.end}</strong></td></tr>)}</tbody></table></div>
           </>)}

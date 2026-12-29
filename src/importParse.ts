@@ -7,7 +7,7 @@ export type Pick = "" | Field | "sifraModel";
 export const FIELDS: Field[] = ["sifra", "kategorija", "naziv", "model", "jm", "napomena"];
 
 const ALIASES: Record<Field, string[]> = {
-  sifra: ["ŠIFRA", "SIFRA"], kategorija: ["KATEGORIJA"], naziv: ["NAZIV ARTIKLA", "NAZIV"],
+  sifra: ["ŠIFRA", "SIFRA", "ŠIFRA ARTIKLA", "SIFRA ARTIKLA"], kategorija: ["KATEGORIJA"], naziv: ["NAZIV ARTIKLA", "NAZIV", "NAZIV ROBE"],
   model: ["OZNAKA/MODEL", "OZNAKA / MODEL", "OZNAKA", "MODEL"],
   jm: ["J. MERE", "J.MERE", "JM", "J.M.", "JED. MERE", "JEDINICA MERE"], napomena: ["NAPOMENA"]
 };

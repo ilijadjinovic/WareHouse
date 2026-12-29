@@ -36,7 +36,7 @@ export default function Workspace({ companyId, role, company, me, user, onChange
       eyebrow={company.name} title={t("nav_" + tab)} name={me.name} pill={t("role_" + role)} onProfile={() => setTab("profile")}>
       {tab === "home" && <Home companyId={companyId} role={role} uid={me.uid} go={setTab} />}
       {tab === "profile" && <Profile user={user} kind="member" role={role} companyId={companyId} company={company} onChanged={onChanged} />}
-      {tab === "stock" && <Stock companyId={companyId} />}
+      {tab === "stock" && <Stock companyId={companyId} role={role} />}
       {tab === "alarmi" && <Alarmi companyId={companyId} role={role} alarms={alarms} reload={reloadAlarms} />}
       {tab === "istorija" && <Istorija companyId={companyId} />}
       {tab === "izvestaj" && <Izvestaj companyId={companyId} companyName={company.name} me={me.name} />}

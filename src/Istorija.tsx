@@ -63,7 +63,7 @@ export default function Istorija({ companyId }: { companyId: string }) {
         {!busy && rows.length === 0 ? <p className="muted">{t("hNoSnap")}</p> : (
           <div className="table-wrap"><table className="data-table">
             <thead><tr><th>{t("sifra")}</th><th>{t("naziv")}</th><th>{t("kategorija")}</th><th>{t("kolicina")}</th><th>{t("jm")}</th><th>{t("hDelta")}</th></tr></thead>
-            <tbody>{rows.map(r => <tr key={r.sifra}><td>{r.sifra}</td><td className="wrap-col">{r.it?.naziv}</td><td>{r.it?.kategorija}</td><td><strong>{r.qty}</strong></td><td>{r.it?.jm}</td>
+            <tbody>{rows.map(r => <tr key={r.sifra}><td>{r.sifra}</td><td><div className="cell-naziv">{r.it?.naziv}</div></td><td>{r.it?.kategorija}</td><td><strong>{r.qty}</strong></td><td>{r.it?.jm}</td>
               <td style={{ color: r.d > 0 ? "var(--color-success)" : r.d < 0 ? "var(--color-danger)" : undefined }}>{r.d === 0 ? "" : signed(r.d)}</td></tr>)}</tbody></table></div>)}
       </section>
 

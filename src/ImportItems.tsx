@@ -120,12 +120,15 @@ export default function ImportItems({ companyId, existing, canUpdate, onDone }: 
         </div>
         <label className="inline"><input type="checkbox" checked={replaceSlash} onChange={e => setReplaceSlash(e.target.checked)} />{t("impSlash")}{replaced > 0 && ` (${replaced})`}</label>
 
-        {!ready ? <p className="err">{t("importMissing", { cols: missing.map(f => t(f)).join(", ") })}</p> : <>
+        {ready && <>
           <p>{t("importNew")}: <strong>{fresh.length}</strong> · {t("importExisting")}: {rows.length - fresh.length - errs.length} · {t("importErrors")}: {errs.length}</p>
           {errs.slice(0, 20).map(r => <p className="err" key={r.row}>{t("row")} {r.row}: {r.item.sifra || "—"} ({t(r.why!)})</p>)}
           {toFill.length > 0 && <label className="inline"><input type="checkbox" checked={fill} onChange={e => setFill(e.target.checked)} />{t("impFill", { n: toFill.length })}</label>}
-          <div className="actions"><button type="button" disabled={busy || fresh.length + fillCount === 0} onClick={run}>{t("importDo")} ({fresh.length + fillCount})</button></div>
         </>}
+        {/* Dugme je uvek vidljivo; kad je onemogućeno, pored njega piše zašto. */}
+        {!ready && <p className="err">{t("importMissing", { cols: missing.map(f => t(f)).join(", ") })}</p>}
+        {ready && fresh.length + fillCount === 0 && <p className="err">{t("impNothing")}</p>}
+        <div className="actions"><button type="button" disabled={busy || !ready || fresh.length + fillCount === 0} onClick={run}>{t("importDo")} ({ready ? fresh.length + fillCount : 0})</button></div>
       </>}
       {msg && <p className={msg.ok ? "ok" : "err"} role="status">{msg.text}</p>}
     </div>

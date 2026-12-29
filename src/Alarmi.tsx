@@ -68,7 +68,7 @@ export default function Alarmi({ companyId, role, alarms, reload }: { companyId:
             const st = !a.low ? ["badge-green", t("alOk")] : a.nabavka ? ["badge-amber", t("alOrdered")] : ["badge-red", t("alLow")];
             return (
               <tr key={a.id}>
-                <td>{a.sifra}</td><td className="wrap-col">{it?.naziv}</td><td>{pathOf(locs, a.locId)}</td>
+                <td>{a.sifra}</td><td><div className="cell-naziv">{it?.naziv}</div></td><td>{pathOf(locs, a.locId)}</td>
                 <td><strong>{a.stanje}</strong> {it?.jm}</td><td>{a.prag}</td>
                 <td><span className={"badge " + st[0]}>{st[1]}</span></td>
                 <td><div className="actions">
